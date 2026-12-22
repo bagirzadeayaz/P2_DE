@@ -1,6 +1,5 @@
 x-application: &application
   build: .
-  image: ${COMPOSE_PROJECT_NAME}-app:local
   environment: &app-env
     WINDOW_SECONDS: ${WINDOW_SECONDS:-60}
     ALLOWED_LATENESS_SECONDS: ${ALLOWED_LATENESS_SECONDS:-30}
@@ -114,6 +113,17 @@ services:
     volumes:
       - ./data/sample:/app/data/sample:ro
       - replay:/app/data/replay
+
+  verify:
+    <<: *application
+    profiles: [test]
+    build:
+      context: .
+      target: verification
+    volumes:
+      - db-auth:/run/db:ro
+      - replay:/app/data/replay:ro
+      - ./data/sample:/app/data/sample:ro
 
   smoke:
     <<: *application

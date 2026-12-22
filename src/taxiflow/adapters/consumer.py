@@ -99,7 +99,7 @@ def consume() -> None:
     client = Consumer(
         {
             "bootstrap.servers": os.environ["KAFKA_BOOTSTRAP_SERVERS"],
-            "group.id": "taxiflow-windows-v1",
+            "group.id": os.getenv("CONSUMER_GROUP", "taxiflow-windows-v1"),
             "session.timeout.ms": 12000,
             "enable.auto.commit": False,
             "enable.auto.offset.store": False,
@@ -109,7 +109,7 @@ def consume() -> None:
     chunk = int(os.getenv("BATCH_SIZE", "500"))
     if not 1 <= chunk <= 10000:
         raise ValueError("BATCH_SIZE must be between 1 and 10000")
-    client.subscribe(["trips"])
+    client.subscribe([os.getenv("TRIPS_TOPIC", "trips")])
     try:
         with connect() as db:
             db.autocommit = True
@@ -129,6 +129,8 @@ def consume() -> None:
                     offsets[topic, partition] = offset + 1
                 started = time.monotonic()
                 fresh = persist(db, batch, settings)
+                if fresh < len(batch):
+                    print(f"Redelivered records: {len(batch) - fresh}")
                 if os.getenv("TEST_CRASH_AFTER_WRITE") == "1":
                     print(f"Test stop after database commit: {fresh} new records")
                     os._exit(71)

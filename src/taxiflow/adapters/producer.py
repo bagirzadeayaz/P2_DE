@@ -48,6 +48,7 @@ def publish(path: Path, speed: float) -> None:
             print(f"Delivery failed: {error}")
 
     started = time.monotonic()
+    topic = os.getenv("TRIPS_TOPIC", "trips")
     with path.open(encoding="utf-8") as replay:
         for line in replay:
             record = Record(**json.loads(line))
@@ -57,7 +58,7 @@ def publish(path: Path, speed: float) -> None:
             if pause:
                 time.sleep(pause)
             client.produce(
-                "trips",
+                topic,
                 key=record.key,
                 value=record.payload,
                 headers={"replay-id": record.identity.encode()},

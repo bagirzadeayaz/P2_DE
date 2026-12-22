@@ -18,6 +18,13 @@ RUN .venv/bin/ruff format --check src tests scripts \
     && .venv/bin/mypy \
     && .venv/bin/pytest --cov --cov-report=term-missing tests/unit
 
+FROM build AS verification
+RUN uv sync --locked --no-dev --no-editable --group verify
+COPY scripts/verify.py scripts/experiment.py ./
+COPY sql/ sql/
+USER 10001:10001
+CMD ["/app/.venv/bin/python", "verify.py"]
+
 FROM python:3.12-slim-bookworm
 WORKDIR /app
 ENV PATH="/app/.venv/bin:${PATH}" PYTHONUNBUFFERED=1

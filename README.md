@@ -1,9 +1,47 @@
 # P2_DE
 
-TaxiFlow will replay NYC yellow taxi trips through Kafka and calculate trip
-counts and average fares per drop-off zone in PostgreSQL. The current package
-includes a reproducible taxi sample, a Kafka producer and consumer, and a
-PostgreSQL sink with per-zone event-time windows.
+**Ayaz Bağırzadə · M2026200604**
+
+TaxiFlow replays one hour of NYC yellow taxi trips through Kafka and stores
+trip counts and average fares per drop-off zone and minute in PostgreSQL.
+See the [design and measurements](docs/design.md) for ordering, crash
+recovery and the measured throughput of the pipeline.
+
+## Quick start
+
+From a fresh checkout with Docker Compose and Linux containers enabled, run
+`docker compose up`. Keep that terminal open. Once the producer reports
+`sent=10062 acknowledged=10062 failed=0 pending=0`, run the following in
+another terminal from the same directory.
+
+```sh
+docker compose run --rm --build verify
+```
+
+The default result is **9,558 accepted trips in 3,216 windows, 302 late
+events and 202 invalid messages**. The verifier reads the recorded messages
+in publication order and uses Pandas to recompute counts, sums, means and
+late IDs. It exits unsuccessfully on any discrepancy. It compares one
+replay against one database. Use a fresh Compose project name with
+`docker compose -p another_demo` on every command if you change the seed,
+fault rates or window settings.
+
+### Recovery and performance
+
+With the services running, execute either command below. Each trial creates
+and removes its own Kafka topic and PostgreSQL schema. The recovery test
+requires an observed redelivery and matching results after a forced stop.
+The benchmark runs three trials at each of two batch sizes.
+
+```sh
+docker compose run --rm --build verify /app/.venv/bin/python experiment.py
+docker compose run --rm --build verify /app/.venv/bin/python experiment.py benchmark
+```
+
+Successful recovery prints `Redelivery observed and recovered results match
+the uninterrupted run.` Benchmark output ends with both median rates.
+With GNU Make installed, `make help` lists shortcuts for startup, shutdown,
+unit tests, verification, recovery and benchmarks.
 
 ## Replay data
 
@@ -79,6 +117,16 @@ Kafka provides at-least-once delivery. The consumer writes a batch of up
 to 500 records in one transaction. Only identities newly inserted into
 `processed_events` can change the results. The consumer acknowledges offsets
 after commit, so redelivery after a crash cannot count a trip twice.
+
+| Table | Key | Contents |
+| --- | --- | --- |
+| `window_aggregates` | Zone and window start in Unix seconds | Trip count, sum and generated mean in cents |
+| `entity_watermarks` | Zone | Highest valid event second seen |
+| `processed_events` | Logical identity | First Kafka position of each processed record |
+| `dead_letter_events` | Rejected record identity | Original bytes, reason and Kafka coordinates |
+| `late_events` | Trip identity | Payload, zone, target minute and closure watermark |
+| `taxi_zones` | Zone | Lookup schema reserved for SQL enrichment. The replay already carries the joined name |
+| `schema_migrations` | Filename | Applied migration and timestamp |
 
 ```sql
 SELECT zone_id, to_timestamp(window_start) AS minute_utc,

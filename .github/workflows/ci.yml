@@ -32,7 +32,7 @@ jobs:
       - run: uv sync --locked
       - name: Run unit tests with branch coverage
         if: matrix.check == 'Tests'
-        run: uv run --locked pytest --cov --cov-report=term-missing tests/unit
+        run: make test
       - name: Check formatting
         if: matrix.check == 'Formatting'
         run: uv run --locked ruff format --check src tests scripts
@@ -45,7 +45,7 @@ jobs:
       - name: Audit locked dependencies
         if: matrix.check == 'Dependencies'
         run: |
-          uv export --locked --no-emit-project --output-file "$RUNNER_TEMP/requirements.txt" > /dev/null
+          uv export --locked --all-groups --no-emit-project --output-file "$RUNNER_TEMP/requirements.txt" > /dev/null
           uvx pip-audit==2.10.1 --disable-pip --no-deps -r "$RUNNER_TEMP/requirements.txt"
 
   secrets:
@@ -98,12 +98,14 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - run: docker compose build bootstrap
+      - run: docker compose build bootstrap smoke producer verify
       - run: docker compose run --rm smoke
       - name: Verify one unthrottled replay against Kafka
         run: |
           docker compose run --rm --no-deps -e REPLAY_SPEED=0 producer
           docker compose run --rm --no-deps -v "$PWD/scripts/check_replay.py:/app/check_replay.py:ro" producer python check_replay.py
+      - name: Compare uninterrupted and recovered results against Pandas
+        run: docker compose run --rm verify /app/.venv/bin/python experiment.py
       - name: Verify restart and migration persistence
         run: |
           migration_stamp() {
