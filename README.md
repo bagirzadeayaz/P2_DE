@@ -39,6 +39,20 @@ The bootstrap job waits for both health checks, applies SQL migrations and
 verifies the three-partition `trips` topic. The initialization jobs exit
 successfully once their work is done. No host ports or local secrets are needed.
 
+The producer writes the exact ordered messages to `/app/data/replay/events.jsonl`
+in the replay volume before sending them. At the default speed the hour takes
+about a minute. Set `REPLAY_SPEED=0` in a local `.env` for unthrottled replay.
+Each new producer run appends another copy to Kafka. Stable event IDs distinguish
+individual source rows across runs, including when a payload is malformed.
+
+Drop-off zone keys keep each zone on one partition in publication order.
+Three partitions allow up to three consumers to share the work while keeping
+the local broker small. The saved order deliberately differs from event time.
+Seed 42 delays 504 trips within the allowance and 302 beyond closure. It also
+breaks 202 messages by truncating JSON or omitting the fare. The rate settings
+in `.env.example` are fractions of all trips. A later valid trip in the same
+zone must establish each delay. Impossible rates fail before publication.
+
 In a second terminal run `docker compose run --rm smoke`. The test publishes
 a fare to a disposable Kafka topic, reads it back, and checks the value in a
 temporary PostgreSQL table. It prints a success message and deletes its topic.
