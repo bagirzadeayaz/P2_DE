@@ -1,5 +1,6 @@
 """Exercise real clients in a unique schema and topic for each trial."""
 
+import json
 import os
 import statistics
 import subprocess
@@ -9,6 +10,7 @@ import time
 from pathlib import Path
 from uuid import uuid4
 
+from confluent_kafka import Consumer, Producer, TopicPartition
 from confluent_kafka.admin import AdminClient, NewTopic
 from psycopg import sql
 from verify import verify
@@ -60,6 +62,76 @@ def trial(batch, crash=False):
             admin.delete_topics([name], request_timeout=30)[name].result()
 
 
+def snapshot(db):
+    return [
+        db.execute("SELECT * FROM window_aggregates ORDER BY 1,2").fetchall(),
+        db.execute("SELECT * FROM entity_watermarks ORDER BY 1").fetchall(),
+        db.execute("SELECT * FROM late_events ORDER BY 1").fetchall(),
+        db.execute(
+            "SELECT identity, payload, reason FROM dead_letter_events ORDER BY 1"
+        ).fetchall(),
+    ]
+
+
+def wait_until_committed(proc):
+    # Empty lag, unlike an unchanged row count, proves the second copy was consumed.
+    probe = Consumer(
+        {
+            "bootstrap.servers": os.environ["KAFKA_BOOTSTRAP_SERVERS"],
+            "group.id": os.environ["CONSUMER_GROUP"],
+            "enable.auto.commit": False,
+        }
+    )
+    try:
+        parts = [TopicPartition(os.environ["TRIPS_TOPIC"], i) for i in range(3)]
+        ends = [probe.get_watermark_offsets(tp, timeout=10)[1] for tp in parts]
+
+        def caught_up():
+            offsets = probe.committed(parts, timeout=10)
+            return all(max(0, tp.offset) == end for tp, end in zip(offsets, ends, strict=True))
+
+        wait_for(proc, caught_up)
+    finally:
+        probe.close()
+
+
+def check_burst(db, proc, original):
+    # One partition guarantees that the valid probe follows the entire burst.
+    producer = Producer({"bootstrap.servers": os.environ["KAFKA_BOOTSTRAP_SERVERS"]})
+    topic = os.environ["TRIPS_TOPIC"]
+    payloads = [b"\xff", b"{", b'{"event_id":"bad","event_time":"2099-01-01T00:00:00Z"}'] * 200
+    for payload in payloads:
+        producer.produce(topic, partition=0, key=b"1", value=payload)
+    probe = {
+        "event_id": "after-burst",
+        "event_time": "2025-01-16T00:01:00Z",
+        "zone_id": 1,
+        "fare_cents": 1234,
+    }
+    producer.produce(topic, partition=0, key=b"1", value=json.dumps(probe))
+    if producer.flush(30):
+        raise RuntimeError("Burst publication timed out")
+    wait_until_committed(proc)
+    letters = db.execute(
+        "SELECT payload, reason FROM dead_letter_events "
+        "WHERE starts_with(identity, %s) ORDER BY kafka_offset",
+        (f"bad:{topic}:",),
+    ).fetchall()
+    if [p for p, _ in letters] != payloads or not all(reason for _, reason in letters):
+        raise RuntimeError("Missing, altered or unexplained dead letters")
+    result = snapshot(db)
+    new_window = db.execute(
+        "SELECT * FROM window_aggregates WHERE zone_id=1 "
+        "AND window_start=extract(epoch FROM timestamptz '2025-01-16 00:01:00+00')"
+    ).fetchone()
+    if not new_window or new_window[2:] != (1, 1234, 1234):
+        raise RuntimeError("Valid trip after the burst was lost or misclassified")
+    result[0].remove(new_window)
+    if result[0] != original[0] or result[2] != original[2]:
+        raise RuntimeError("Burst corrupted the existing windows or late records")
+    print("600 consecutive malformed messages retained with reasons. Valid probe accepted.")
+
+
 def run_workload(batch, crash):
     count = len(FILE.read_bytes().splitlines())
     with tempfile.TemporaryFile(mode="w+t") as log, connect() as db:
@@ -79,14 +151,24 @@ def run_workload(batch, crash):
             )
             elapsed = time.monotonic() - start_at
             verify(FILE)
-            snapshot = [
-                db.execute("SELECT * FROM window_aggregates ORDER BY 1,2").fetchall(),
-                db.execute("SELECT * FROM entity_watermarks ORDER BY 1").fetchall(),
-                db.execute("SELECT * FROM late_events ORDER BY 1").fetchall(),
-                db.execute(
-                    "SELECT identity, payload, reason FROM dead_letter_events ORDER BY 1"
-                ).fetchall(),
-            ]
+            reference = snapshot(db)
+            if crash:
+                wait_until_committed(proc)
+                # Check now, before the deliberate second publish can produce duplicates.
+                log.seek(0)
+                recovery_log = log.read()
+                if "Redelivered records:" not in recovery_log:
+                    raise RuntimeError(f"Redelivery not observed: {recovery_log}")
+                ledger = db.execute("SELECT * FROM processed_events ORDER BY 1").fetchall()
+                publish(FILE, 0)
+                wait_until_committed(proc)
+                if db.execute("SELECT * FROM processed_events ORDER BY 1").fetchall() != ledger:
+                    raise RuntimeError("Republishing changed the original Kafka positions")
+                if snapshot(db) != reference:
+                    raise RuntimeError("Republishing changed the database results")
+                verify(FILE)
+                print("Full second replay acknowledged with identical database results.")
+                check_burst(db, proc, reference)
         finally:
             if proc.poll() is None:
                 proc.terminate()
@@ -95,15 +177,17 @@ def run_workload(batch, crash):
             output = log.read()
             if sys.exc_info()[0]:
                 print(output)
-        if crash and "Redelivered records:" not in output:
-            raise RuntimeError(f"Redelivery not observed: {output}")
         rate = count / elapsed
         print(f"batch={batch} crash={crash} elapsed={elapsed:.3f}s throughput={rate:.1f}/s")
-        return snapshot, rate
+        return reference, rate
 
 
 if __name__ == "__main__":
     prepare(FILE)
+    repeated = FILE.with_suffix(".repeat")
+    prepare(repeated)
+    if FILE.read_bytes() != repeated.read_bytes():
+        raise RuntimeError("Same-seed replay files differ")
     if sys.argv[1:] == ["benchmark"]:
         samples = {50: [], 500: []}
         for _ in range(3):

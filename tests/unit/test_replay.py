@@ -30,6 +30,7 @@ def test_faults_match_actual_arrival_order() -> None:
     assert len({record.identity for record in replay}) == len(rows)
     last: dict[str, int] = {}
     observed: Counter[str] = Counter()
+    past_end = 0
     for record in replay:
         try:
             event = json.loads(record.payload)
@@ -41,9 +42,11 @@ def test_faults_match_actual_arrival_order() -> None:
         t = int(event["event_id"])
         high = last.get(record.key, -1)
         if high > t:
+            past_end += int(high >= (t // 60 + 1) * 60)
             observed["expired" if high >= (t // 60 + 1) * 60 + 30 else "within"] += 1
         last[record.key] = max(t, high)
     assert observed == {"within": 25, "expired": 15, "bad": 10}
+    assert past_end >= len(rows) * 0.05
 
 
 def test_clean_replay_and_pacing() -> None:

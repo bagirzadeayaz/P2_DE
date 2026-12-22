@@ -80,6 +80,21 @@ def schedule(lines: list[str], faults: Faults, settings: WindowSettings) -> list
     if bad_count > len(available):
         raise ValueError("Requested faults leave too few valid events")
     bad = {index: n for n, index in enumerate(available[:bad_count])}
+
+    # Prefer an arrival in the next minute, while keeping the same seeded
+    # records and outcomes. Sparse zones may only have a same-window witness.
+    for i, witness in held.items():
+        end = times[i] - times[i] % settings.window_seconds + settings.window_seconds
+        if times[witness] >= end:
+            continue
+        zone = zones[events[i]["zone_id"]]
+        first = bisect_left(zone, (end, -1))
+        stop = bisect_left(zone, (end + settings.allowed_lateness_seconds, -1))
+        for _, later in zone[first:stop]:
+            if later not in held and later not in bad:
+                held[i] = later
+                break
+
     result = []
     for i in sorted(candidates, key=lambda j: (held.get(j, j), j in held, j)):
         row = events[i]

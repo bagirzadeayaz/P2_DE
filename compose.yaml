@@ -103,6 +103,11 @@ services:
       bootstrap:
         condition: service_completed_successfully
     command: ["python", "-m", "taxiflow.adapters.producer"]
+    healthcheck:
+      test: ["CMD", "test", "-s", "/app/data/replay/events.jsonl"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
     environment:
       <<: *app-env
       REPLAY_SPEED: ${REPLAY_SPEED:-60}

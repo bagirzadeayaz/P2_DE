@@ -67,6 +67,16 @@ def test_malformed_bytes(payload: bytes) -> None:
         parse(payload, b"1")
 
 
+@pytest.mark.parametrize("token", [b"NaN", b"-Infinity", b"Infinity"])
+def test_non_json_numbers_cannot_hide_in_extra_fields(token: bytes) -> None:
+    payload = (
+        b'{"event_id":"a","zone_id":1,"event_time":"2025-01-15T23:00:00Z",'
+        b'"fare_cents":12,"other":' + token + b"}"
+    )
+    with pytest.raises(ValueError, match="invalid JSON"):
+        parse(payload, b"1")
+
+
 def test_malformed_burst_does_not_advance_event_time() -> None:
     state: dict[int, int] = {}
     invalid = 0
