@@ -30,8 +30,10 @@ without partitioning every zone separately. It does not provide replication.
 [producer.py](../src/taxiflow/adapters/producer.py#L62) keys every message by
 drop-off zone, including corrupted payloads. With a fixed partition count and
 partitioner, records for a zone are consumed in publication order. There is
-no ordering guarantee between partitions. A busy zone can dominate one
-partition. [check_replay.py](../scripts/check_replay.py) compares the actual
+no ordering guarantee between partitions. The default run distributed 188
+zones over partitions 0, 1 and 2 with 3,324, 4,377 and 2,361 messages
+respectively. A busy zone can dominate one partition.
+[check_replay.py](../scripts/check_replay.py) compares the actual
 key, partition, logical ID, and bytes with the recorded order for every zone.
 
 ## 2. What if the consumer stops after the database commit?
@@ -39,7 +41,9 @@ key, partition, logical ID, and bytes with the recorded order for every zone.
 The [transaction](../src/taxiflow/adapters/consumer.py#L35) inserts logical
 IDs and writes the affected totals, maximum timestamps and rejected events
 together. The [conflict clause](../src/taxiflow/adapters/consumer.py#L41)
-returns only new IDs. A database failure rolls back their markers too.
+returns only new IDs. The [guard on line 59](../src/taxiflow/adapters/consumer.py#L59)
+skips every previously committed ID before classifying it or adding to a
+window. A database failure rolls back the new markers too.
 Kafka offsets are [acknowledged after the transaction](../src/taxiflow/adapters/consumer.py#L138).
 A crash in between can redeliver the batch. Its IDs are already present, so
 those records do not change any tables, even if a window has since closed.
@@ -62,10 +66,12 @@ test process to exit at the intended point, observes redelivery and compares
 the aggregate rows, zone maxima, late records and dead letters with the
 uninterrupted run. Kafka coordinates differ across runs and are excluded
 from the logical comparison. Both runs also pass [Pandas verification](../scripts/verify.py).
+Within the recovered run, a second publication must leave even the original
+Kafka positions in the processing ledger unchanged.
 
 ## 3. When is a window closed?
 
-[windows.py](../src/taxiflow/processing/windows.py#L74) floors Unix seconds
+[windows.py](../src/taxiflow/processing/windows.py#L80) floors Unix seconds
 to a 60-second boundary. An event at the exact end belongs to the next
 window. Each zone's watermark is its maximum valid event time minus 30
 seconds. Equality with the end closes the window. [The consumer](../src/taxiflow/adapters/consumer.py)
@@ -84,7 +90,7 @@ flowchart LR
 
 ## 4. What delivery guarantee is provided?
 
-The [consumer configuration](../src/taxiflow/adapters/consumer.py#L97)
+The [consumer configuration](../src/taxiflow/adapters/consumer.py#L104)
 disables automatic commits and offset storage. Delivery is at least once.
 For this replay, database effects are idempotent by logical ID. Valid rows
 use the pinned source month and row number. Invalid ones use the stable
@@ -112,13 +118,17 @@ outside the timing interval.
 
 | Batch limit | Run 1 (events/s) | Run 2 | Run 3 | Median |
 | ---: | ---: | ---: | ---: | ---: |
-| 50 | 2,028.6 | 2,112.3 | 1,936.5 | 2,028.6 |
-| 500 | 4,554.8 | 3,980.3 | 4,383.8 | 4,383.8 |
+| 50 | 1,738.1 | 1,714.7 | 1,559.9 | 1,714.7 |
+| 500 | 4,662.4 | 4,493.8 | 3,900.8 | 4,493.8 |
 
 All six runs matched 3,216 windows, 9,558 accepted trips, 302 late events
 and 202 invalid records. Raising the batch limit improved median throughput
-by about 2.16 times. This is consistent with the cost of repeated database
-transactions, reading the zone maxima, and synchronous offset commits.
+by about 2.62 times. Processing 10,062 events takes at least 202 batches
+at 50 versus 21 at 500. Each batch needs a transaction, a read of zone
+maxima for new IDs, and a synchronous offset commit. The
+[transaction lock](../src/taxiflow/adapters/consumer.py#L37) also serializes
+database updates, limiting the benefit of adding consumers.
 The experiment changes their frequency together, so it cannot isolate a
 single cause. The final partially filled batch can also wait for the
-one-second polling timeout. These short runs measure this local workload.
+one-second polling timeout. These short runs shared the Docker engine
+with a separate startup test, so host load can affect the rates.

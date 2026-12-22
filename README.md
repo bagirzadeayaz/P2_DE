@@ -5,7 +5,9 @@
 TaxiFlow replays one hour of NYC yellow taxi trips through Kafka and stores
 trip counts and average fares per drop-off zone and minute in PostgreSQL.
 See the [design and measurements](docs/design.md) for ordering, crash
-recovery and the measured throughput of the pipeline.
+recovery and the measured throughput of the pipeline. The
+[verification guide](docs/verification.md) maps the six assessment criteria
+to repeatable checks.
 
 ## Quick start
 
@@ -21,7 +23,8 @@ docker compose run --rm --build verify
 The default result is **9,558 accepted trips in 3,216 windows, 302 late
 events and 202 invalid messages**. The verifier reads the recorded messages
 in publication order and uses Pandas to recompute counts, sums, means and
-late IDs. It exits unsuccessfully on any discrepancy. It compares one
+late IDs. It also compares the original bytes of late and malformed messages
+and checks that each dead letter has a reason. It compares one
 replay against one database. Use a fresh Compose project name with
 `docker compose -p another_demo` on every command if you change the seed,
 fault rates or window settings.
@@ -31,6 +34,8 @@ fault rates or window settings.
 With the services running, execute either command below. Each trial creates
 and removes its own Kafka topic and PostgreSQL schema. The recovery test
 requires an observed redelivery and matching results after a forced stop.
+It then republishes the full file, waits for all three partitions to catch up,
+and tests 600 consecutive malformed messages followed by a valid trip.
 The benchmark runs three trials at each of two batch sizes.
 
 ```sh
@@ -86,8 +91,11 @@ individual source rows across runs, including when a payload is malformed.
 Drop-off zone keys keep each zone on one partition in publication order.
 Three partitions allow up to three consumers to share the work while keeping
 the local broker small. The saved order deliberately differs from event time.
-Seed 42 delays 504 trips within the allowance and 302 beyond closure. It also
-breaks 202 messages by truncating JSON or omitting the fare. The rate settings
+Seed 42 delays 504 trips within the allowance and 302 beyond closure.
+Of the 504, 415 arrive after their minute ends and 89 arrive out of order
+in the same minute. In total **717 of 10,062 (7.13%)** arrive after their
+minute ends. A separate **202 (2.01%)** have truncated JSON or a missing
+fare. The rate settings
 in `.env.example` are fractions of all trips. A later valid trip in the same
 zone must establish each delay. Impossible rates fail before publication.
 
@@ -100,9 +108,11 @@ generated password and Kafka data. Rebuild after code changes with
 
 ## Validation and windows
 
-The consumer accepts JSON objects with a printable ASCII event ID, a zone
+The consumer accepts UTF-8 JSON objects with a nonblank printable ASCII
+event ID of at most 128 characters, a zone
 from 1 through 263 matching the Kafka key, a timezone-aware timestamp at
-whole-second resolution, and a nonnegative integer fare in cents. Invalid
+whole-second resolution, and an integer fare from 0 to 2,147,483,647 cents.
+Nonstandard JSON literals such as `NaN` and `Infinity` are rejected. Invalid
 records retain the original bytes, reason, and Kafka position in
 `dead_letter_events`. They cannot advance event time.
 
@@ -127,6 +137,8 @@ after commit, so redelivery after a crash cannot count a trip twice.
 | `late_events` | Trip identity | Payload, zone, target minute and closure watermark |
 | `taxi_zones` | Zone | Lookup schema reserved for SQL enrichment. The replay already carries the joined name |
 | `schema_migrations` | Filename | Applied migration and timestamp |
+| `report_zones` | Zone | Zone names for the optional dashboard |
+| `report_outcomes` | Single-row view | Outcome totals for the optional dashboard |
 
 ```sql
 SELECT zone_id, to_timestamp(window_start) AS minute_utc,
@@ -180,8 +192,9 @@ uv run --locked mypy
 Unit tests run without Docker, network services, or a local environment file.
 The processing package stays independent of the Kafka and database adapters.
 Use `WindowSettings.from_env(os.environ)` to read the timing settings from the
-process environment. The defaults in `.env.example` use 60-second windows and
-30 seconds of allowed lateness. Keep local credentials in ignored files.
+process environment. The numeric part of the student ID gives
+`2026200604 % 3 = 1`, so the defaults in `.env.example` use 60-second windows
+and 30 seconds of allowed lateness. Keep local credentials in ignored files.
 
 ## Contributing
 
