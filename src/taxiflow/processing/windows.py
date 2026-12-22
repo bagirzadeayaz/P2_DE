@@ -3,6 +3,7 @@
 import json
 from dataclasses import dataclass
 from datetime import datetime
+from typing import Never
 
 from taxiflow.config import WindowSettings
 
@@ -15,9 +16,14 @@ class Trip:
     cents: int
 
 
+def _invalid_number(token: str) -> Never:
+    # Python's default JSON decoder also accepts NaN and signed infinities.
+    raise ValueError(f"Non-JSON number: {token}")
+
+
 def parse(payload: bytes, key: bytes | None) -> Trip:
     try:
-        row = json.loads(payload.decode("utf-8"))
+        row = json.loads(payload.decode("utf-8"), parse_constant=_invalid_number)
     except (ValueError, RecursionError) as error:
         raise ValueError("invalid JSON or UTF-8") from error
     if not isinstance(row, dict):

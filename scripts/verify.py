@@ -10,16 +10,20 @@ import pandas as pd
 from taxiflow.adapters.bootstrap import connect
 
 
+def reject_constant(value):
+    raise ValueError(f"Invalid JSON literal {value}")
+
+
 def reference(path):
     valid = []
-    rejected = set()
+    rejected = {}
     seen = set()
     duplicates = 0
     with path.open(encoding="utf-8") as replay:
         for line in replay:
             item = json.loads(line)
             try:
-                row = json.loads(item["payload"])
+                row = json.loads(item["payload"], parse_constant=reject_constant)
                 zone = row["zone_id"]
                 cents = row["fare_cents"]
                 identity = row["event_id"]
@@ -39,24 +43,26 @@ def reference(path):
                     and stamp == stamp.floor("s")
                 ):
                     raise ValueError
-            except (ValueError, KeyError, TypeError, OverflowError):
+            except (ValueError, KeyError, TypeError, OverflowError, RecursionError):
                 key = "bad:" + item["identity"].encode().hex()
                 duplicates += int(key in rejected)
-                rejected.add(key)
+                rejected.setdefault(key, item["payload"].encode())
                 continue
             if identity in seen:
                 duplicates += 1
                 continue
             seen.add(identity)
-            valid.append((identity, zone, int(stamp.timestamp()), cents))
+            valid.append((identity, zone, int(stamp.timestamp()), cents, item["payload"].encode()))
 
-    frame = pd.DataFrame(valid, columns=["id", "zone", "time", "cents"])
+    frame = pd.DataFrame(valid, columns=["id", "zone", "time", "cents", "payload"]).astype(
+        {"time": "int64", "zone": "int64", "cents": "int64"}
+    )
     width = int(os.getenv("WINDOW_SECONDS", "60"))
     allowance = int(os.getenv("ALLOWED_LATENESS_SECONDS", "30"))
     frame["start"] = frame.time // width * width
     maxima = frame.groupby("zone").time.cummax()
     closed = maxima >= frame.start + width + allowance
-    late = {"trip:" + event for event in frame.loc[closed, "id"]}
+    late = {"trip:" + row.id: row.payload for row in frame.loc[closed].itertuples()}
     kept = frame.loc[~closed]
     expected = kept.groupby(["zone", "start"]).cents.agg(["count", "sum", "mean"])
     return expected, rejected, late, len(seen) + len(rejected), duplicates
@@ -84,11 +90,15 @@ def verify(path=Path("data/replay/events.jsonl")):
             expected, observed, check_dtype=False, check_exact=False, atol=1e-9, rtol=0
         )
         for table, wanted in [("dead_letter_events", rejected), ("late_events", late)]:
-            found = {r[0] for r in db.execute(f"SELECT identity FROM {table}")}
+            found = dict(db.execute(f"SELECT identity, payload FROM {table}").fetchall())
             if found != wanted:
+                altered = sum(found[k] != wanted[k] for k in found.keys() & wanted.keys())
                 raise RuntimeError(
-                    f"{table}: {len(wanted - found)} missing, {len(found - wanted)} extra"
+                    f"{table}: {len(wanted.keys() - found.keys())} missing, "
+                    f"{len(found.keys() - wanted.keys())} extra, {altered} altered"
                 )
+        if db.execute("SELECT 1 FROM dead_letter_events WHERE btrim(reason) = ''").fetchone():
+            raise RuntimeError("A dead letter has no failure reason")
         print(
             f"Verified {count} records, {len(expected)} windows, "
             f"{expected['count'].sum()} accepted, {len(late)} late, "
