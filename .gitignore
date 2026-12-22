@@ -1,0 +1,28 @@
+# Local configuration
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Python environments and generated files
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+.coverage.*
+coverage.xml
+htmlcov/
+
+# Source downloads and generated replays
+*.parquet
+/data/raw/
+/data/replay/
+/data/processed/
+*.log
