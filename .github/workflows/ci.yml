@@ -35,10 +35,10 @@ jobs:
         run: uv run --locked pytest --cov --cov-report=term-missing tests/unit
       - name: Check formatting
         if: matrix.check == 'Formatting'
-        run: uv run --locked ruff format --check src tests
+        run: uv run --locked ruff format --check src tests scripts
       - name: Check lint rules
         if: matrix.check == 'Lint'
-        run: uv run --locked ruff check src tests
+        run: uv run --locked ruff check src tests scripts
       - name: Check types
         if: matrix.check == 'Types'
         run: uv run --locked mypy
@@ -66,3 +66,52 @@ jobs:
           echo "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb  scanner.tar.gz" | sha256sum --check
           tar -xzf scanner.tar.gz gitleaks
           ./gitleaks git --redact --no-banner "$GITHUB_WORKSPACE"
+
+  dockerfile:
+    name: Dockerfile lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: docker run --rm -i hadolint/hadolint:v2.12.0-alpine < Dockerfile
+
+  image:
+    name: Application image
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: docker build -t taxiflow:test .
+      - run: docker run --rm taxiflow:test python -c "import taxiflow, confluent_kafka, psycopg"
+
+  integration:
+    name: Kafka and PostgreSQL
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      COMPOSE_PROJECT_NAME: p2de_ci_${{ github.run_id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: docker compose build bootstrap
+      - run: docker compose run --rm smoke
+      - name: Verify restart and migration persistence
+        run: |
+          migration_stamp() {
+            docker compose exec -T postgres psql -U taxiflow -d taxiflow -Atc \
+              "SELECT applied_at FROM schema_migrations WHERE filename = '001_taxi_zones.sql'"
+          }
+          before=$(migration_stamp)
+          test -n "$before"
+          docker compose down
+          docker compose run --rm smoke
+          test "$(migration_stamp)" = "$before"
+      - if: failure()
+        run: docker compose logs --tail=60
+      - if: always()
+        run: docker compose down --volumes
