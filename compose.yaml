@@ -1,0 +1,96 @@
+x-application: &application
+  build: .
+  image: ${COMPOSE_PROJECT_NAME}-app:local
+  environment:
+    KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+    PGHOST: postgres
+    PGUSER: taxiflow
+    PGDATABASE: taxiflow
+    POSTGRES_PASSWORD_FILE: /run/db/password
+  volumes:
+    - db-auth:/run/db:ro
+
+services:
+  volume-init:
+    image: postgres:17-bookworm
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        chown 1000:1000 /var/lib/kafka-data
+        if [ ! -s /run/db/password ]; then
+          od -An -N32 -tx1 /dev/urandom | tr -d ' \n' > /run/db/password.tmp
+          test -s /run/db/password.tmp
+          chmod 0444 /run/db/password.tmp
+          mv /run/db/password.tmp /run/db/password
+        fi
+    volumes:
+      - db-auth:/run/db
+      - kafka-data:/var/lib/kafka-data
+
+  postgres:
+    image: postgres:17-bookworm
+    depends_on:
+      volume-init:
+        condition: service_completed_successfully
+    environment:
+      POSTGRES_USER: taxiflow
+      POSTGRES_DB: taxiflow
+      POSTGRES_PASSWORD_FILE: /run/db/password
+    volumes:
+      - db-auth:/run/db:ro
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "taxiflow", "-d", "taxiflow"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  kafka:
+    image: apache/kafka:4.1.1
+    depends_on:
+      volume-init:
+        condition: service_completed_successfully
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+      KAFKA_LOG_DIRS: /tmp/kraft-combined-logs
+    volumes:
+      - kafka-data:/tmp/kraft-combined-logs
+    healthcheck:
+      test: ["CMD", "/opt/kafka/bin/kafka-topics.sh", "--bootstrap-server", "kafka:9092", "--list"]
+      interval: 10s
+      timeout: 10s
+      retries: 15
+
+  bootstrap:
+    <<: *application
+    depends_on:
+      postgres:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+
+  smoke:
+    <<: *application
+    profiles: [test]
+    depends_on:
+      bootstrap:
+        condition: service_completed_successfully
+    volumes:
+      - db-auth:/run/db:ro
+      - ./scripts/smoke.py:/app/smoke.py:ro
+    command: ["python", "smoke.py"]
+
+volumes:
+  db-auth:
+  pgdata:
+  kafka-data:
