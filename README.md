@@ -2,8 +2,8 @@
 
 TaxiFlow will replay NYC yellow taxi trips through Kafka and calculate trip
 counts and average fares per drop-off zone in PostgreSQL. The current package
-includes a reproducible taxi sample, timing settings, local infrastructure,
-and a broker-to-database smoke test. Streaming aggregation is still in development.
+includes a reproducible taxi sample, a Kafka producer and consumer, and a
+PostgreSQL sink with per-zone event-time windows.
 
 ## Replay data
 
@@ -60,7 +60,35 @@ Use `docker compose down` to stop the stack while retaining the database,
 generated password and Kafka data. Rebuild after code changes with
 `docker compose up --build`.
 
-## Local development
+## Validation and windows
+
+The consumer accepts JSON objects with a printable ASCII event ID, a zone
+from 1 through 263 matching the Kafka key, a timezone-aware timestamp at
+whole-second resolution, and a nonnegative integer fare in cents. Invalid
+records retain the original bytes, reason, and Kafka position in
+`dead_letter_events`. They cannot advance event time.
+
+Each zone keeps its own maximum event time in `entity_watermarks`. The
+watermark trails that maximum by 30 seconds. A trip at 18:00:59 belongs to
+the minute starting at 18:00. It can still update that window when the
+zone has reached 18:01:29. At 18:01:30 the window is closed and subsequent
+arrivals for it go to `late_events`. Results are visible as soon as a batch
+commits. Final open windows remain available for later corrections.
+
+Kafka provides at-least-once delivery. The consumer writes a batch of up
+to 500 records in one transaction. Only identities newly inserted into
+`processed_events` can change the results. The consumer acknowledges offsets
+after commit, so redelivery after a crash cannot count a trip twice.
+
+```sql
+SELECT zone_id, to_timestamp(window_start) AS minute_utc,
+       trip_count, average_fare_cents / 100 AS mean_fare_usd
+FROM window_aggregates
+ORDER BY trip_count DESC, zone_id, window_start
+LIMIT 10;
+```
+
+## Python development
 
 Install [uv](https://docs.astral.sh/uv/getting-started/installation/), then
 run the following commands from the repository root. The project pins Python
