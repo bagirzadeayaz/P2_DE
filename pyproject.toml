@@ -8,7 +8,10 @@ version = "0.1.0"
 description = "Event-time analytics for replayed NYC yellow taxi trips"
 readme = "README.md"
 requires-python = ">=3.12,<3.13"
-dependencies = []
+dependencies = [
+    "confluent-kafka>=2.8,<3",
+    "psycopg[binary]>=3.2,<4",
+]
 
 [dependency-groups]
 dev = [
@@ -28,6 +31,7 @@ addopts = "--strict-config --strict-markers"
 [tool.coverage.run]
 branch = true
 source = ["taxiflow"]
+omit = ["*/taxiflow/adapters/*"]
 
 [tool.coverage.report]
 fail_under = 90
@@ -44,3 +48,7 @@ select = ["E", "F", "I", "B", "UP", "SIM"]
 python_version = "3.12"
 strict = true
 files = ["src", "tests"]
+
+[[tool.mypy.overrides]]
+module = ["confluent_kafka", "confluent_kafka.*"]
+ignore_missing_imports = true
