@@ -1,0 +1,14 @@
+#!/bin/sh
+# Test the committed tree being pushed, including when the working tree differs.
+set -eu
+blank=0000000000000000000000000000000000000000
+while read -r local_ref revision remote_ref remote_revision; do
+    [ "$revision" != "$blank" ] || continue
+    case "$remote_ref" in
+        refs/heads/main) echo "Use a checked pull request to update main." >&2; exit 1 ;;
+        refs/heads/*) ;;
+        *) continue ;;
+    esac
+    echo "Checking $local_ref at $revision in Linux..."
+    git archive "$revision" | docker build --target checks --quiet -
+done
