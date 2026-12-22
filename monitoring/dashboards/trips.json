@@ -1,0 +1,363 @@
+{
+  "title": "NYC taxi drop-offs",
+  "uid": "nyc-trips",
+  "editable": false,
+  "timezone": "America/New_York",
+  "schemaVersion": 39,
+  "version": 1,
+  "time": {
+    "from": "2025-01-15T23:00:00.000Z",
+    "to": "2025-01-15T23:59:59.999Z"
+  },
+  "refresh": "5s",
+  "links": [
+    {
+      "type": "link",
+      "title": "Pipeline health",
+      "url": "/d/stream-health"
+    }
+  ],
+  "panels": [
+    {
+      "id": 1,
+      "title": "Accepted trips",
+      "description": "",
+      "type": "stat",
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 6,
+        "h": 5
+      },
+      "datasource": {
+        "type": "postgres",
+        "uid": "replay"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "postgres",
+            "uid": "replay"
+          },
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT coalesce(sum(trip_count),0) AS trips FROM window_aggregates w WHERE $__unixEpochFilter(w.window_start) AND w.zone_id IN (${zone:csv})"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "locale",
+          "decimals": 0,
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#19968F"
+          },
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "textMode": "value",
+        "colorMode": "value",
+        "graphMode": "none",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "values": false,
+          "fields": ""
+        }
+      }
+    },
+    {
+      "id": 2,
+      "title": "Average metered fare",
+      "description": "Total metered fare divided by all accepted trips in the selection.",
+      "type": "stat",
+      "gridPos": {
+        "x": 6,
+        "y": 0,
+        "w": 6,
+        "h": 5
+      },
+      "datasource": {
+        "type": "postgres",
+        "uid": "replay"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "postgres",
+            "uid": "replay"
+          },
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT sum(fare_sum_cents) / nullif(sum(trip_count),0) / 100 AS fare FROM window_aggregates w WHERE $__unixEpochFilter(w.window_start) AND w.zone_id IN (${zone:csv})"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "currencyUSD",
+          "decimals": 2,
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#5794F2"
+          },
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "textMode": "value",
+        "colorMode": "value",
+        "graphMode": "none",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "values": false,
+          "fields": ""
+        }
+      }
+    },
+    {
+      "id": 3,
+      "title": "Too late · full run",
+      "description": "",
+      "type": "stat",
+      "gridPos": {
+        "x": 12,
+        "y": 0,
+        "w": 6,
+        "h": 5
+      },
+      "datasource": {
+        "type": "postgres",
+        "uid": "replay"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "postgres",
+            "uid": "replay"
+          },
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT late FROM report_outcomes"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 0,
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#FF9830"
+          },
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "textMode": "value",
+        "colorMode": "value",
+        "graphMode": "none",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "values": false,
+          "fields": ""
+        }
+      }
+    },
+    {
+      "id": 4,
+      "title": "Invalid · full run",
+      "description": "",
+      "type": "stat",
+      "gridPos": {
+        "x": 18,
+        "y": 0,
+        "w": 6,
+        "h": 5
+      },
+      "datasource": {
+        "type": "postgres",
+        "uid": "replay"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "postgres",
+            "uid": "replay"
+          },
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT invalid FROM report_outcomes"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 0,
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#F2495C"
+          },
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "textMode": "value",
+        "colorMode": "value",
+        "graphMode": "none",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "values": false,
+          "fields": ""
+        }
+      }
+    },
+    {
+      "id": 5,
+      "title": "Accepted trips by minute",
+      "description": "",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 0,
+        "y": 5,
+        "w": 14,
+        "h": 12
+      },
+      "datasource": {
+        "type": "postgres",
+        "uid": "replay"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "postgres",
+            "uid": "replay"
+          },
+          "format": "time_series",
+          "rawQuery": true,
+          "rawSql": "SELECT $__unixEpochGroupAlias(w.window_start,'1m',0), sum(trip_count) AS trips FROM window_aggregates w WHERE $__unixEpochFilter(w.window_start) AND w.zone_id IN (${zone:csv}) GROUP BY 1 ORDER BY 1"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 0,
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#19968F"
+          },
+          "min": 0,
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 14,
+            "lineWidth": 2,
+            "showPoints": "never",
+            "spanNulls": false
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "showLegend": false,
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
+    },
+    {
+      "id": 6,
+      "title": "Busiest drop-off zones",
+      "description": "",
+      "type": "bargauge",
+      "gridPos": {
+        "x": 14,
+        "y": 5,
+        "w": 10,
+        "h": 12
+      },
+      "datasource": {
+        "type": "postgres",
+        "uid": "replay"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "postgres",
+            "uid": "replay"
+          },
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT coalesce(z.name, w.zone_id::text) AS zone, sum(w.trip_count) AS trips FROM window_aggregates w LEFT JOIN report_zones z USING(zone_id) WHERE $__unixEpochFilter(w.window_start) AND w.zone_id IN (${zone:csv}) GROUP BY w.zone_id,z.name ORDER BY trips DESC,w.zone_id LIMIT 10"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 0,
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#5794F2"
+          },
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "orientation": "horizontal",
+        "displayMode": "gradient",
+        "reduceOptions": {
+          "values": true,
+          "fields": "",
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "showUnfilled": false
+      }
+    }
+  ],
+  "templating": {
+    "list": [
+      {
+        "name": "zone",
+        "label": "Drop-off zone",
+        "type": "query",
+        "datasource": {
+          "type": "postgres",
+          "uid": "replay"
+        },
+        "definition": "SELECT name || ' (' || zone_id || ')' AS __text, zone_id AS __value FROM report_zones ORDER BY name",
+        "query": "SELECT name || ' (' || zone_id || ')' AS __text, zone_id AS __value FROM report_zones ORDER BY name",
+        "refresh": 1,
+        "includeAll": true,
+        "multi": true,
+        "options": [],
+        "current": {
+          "selected": true,
+          "text": "All",
+          "value": "$__all"
+        }
+      }
+    ]
+  }
+}

@@ -136,6 +136,33 @@ ORDER BY trip_count DESC, zone_id, window_start
 LIMIT 10;
 ```
 
+## Optional local tools
+
+After starting the pipeline, run
+`docker compose --profile tools up -d --wait grafana kafka-ui`.
+These ports bind to the loopback interface. Grafana opens in viewer mode.
+Its PostgreSQL role can read aggregates, zone names, and outcome totals.
+It cannot update trips or read rejected payloads.
+
+- [NYC taxi drop-offs](http://127.0.0.1:13000/d/nyc-trips) opens on the
+  January 15 sample in New York time. Change the zone and time range to
+  explore accepted trips. Average fare divides total cents by total trips
+  and converts to dollars. Late and invalid counters always span the full run.
+- [Pipeline health](http://127.0.0.1:13000/d/stream-health) shows new
+  persisted records per second, uncommitted Kafka offsets by partition,
+  and cumulative late and invalid counts. This view uses real processing
+  time. Start monitoring before the replay to capture the initial rate.
+- [Kafka UI](http://127.0.0.1:18080/ui/clusters/TaxiFlow/all-topics/trips)
+  shows the three partitions. In **Messages**, select a partition and
+  compare rows with the same key, for example `236`. Offsets increase in
+  publication order even when a delayed payload has an earlier event time.
+- [Prometheus](http://127.0.0.1:19090) scrapes every five seconds.
+  Query `taxiflow_lag` and `taxiflow_records_total` to inspect the raw series.
+
+The tools profile uses the same local database as the replay. To stop both
+the pipeline and tools while keeping volumes, run
+`docker compose --profile tools down`.
+
 ## Python development
 
 Install [uv](https://docs.astral.sh/uv/getting-started/installation/), then

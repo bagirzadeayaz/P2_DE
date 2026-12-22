@@ -1,0 +1,23 @@
+apiVersion: 1
+datasources:
+  - name: Replay
+    uid: replay
+    type: postgres
+    access: proxy
+    url: postgres:5432
+    user: taxiflow_reader
+    jsonData:
+      database: taxiflow
+      sslmode: disable
+      postgresVersion: 1700
+    secureJsonData:
+      password: $REPORT_PASSWORD
+    editable: false
+  - name: Prometheus
+    uid: pipeline
+    type: prometheus
+    access: proxy
+    url: http://prometheus:9090
+    jsonData:
+      timeInterval: 5s
+    editable: false

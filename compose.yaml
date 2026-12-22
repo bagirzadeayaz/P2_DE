@@ -114,6 +114,98 @@ services:
       - ./data/sample:/app/data/sample:ro
       - replay:/app/data/replay
 
+  kafka-ui:
+    profiles: [tools]
+    image: provectuslabs/kafka-ui:v0.7.2
+    ports: ["127.0.0.1:18080:8080"]
+    environment:
+      KAFKA_CLUSTERS_0_NAME: TaxiFlow
+      KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: kafka:9092
+      KAFKA_CLUSTERS_0_READONLY: "true"
+    depends_on:
+      kafka:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/actuator/health | grep -q UP"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+
+  reporting:
+    <<: *application
+    profiles: [tools]
+    user: "0:0"
+    command: ["python", "reporting.py"]
+    depends_on:
+      bootstrap:
+        condition: service_completed_successfully
+    volumes:
+      - db-auth:/run/db:ro
+      - reports:/report
+      - ./scripts/reporting.py:/app/reporting.py:ro
+      - ./data/sample:/app/data/sample:ro
+
+  metrics:
+    <<: *application
+    profiles: [tools]
+    command: ["python", "metrics.py"]
+    environment:
+      <<: *app-env
+      PGUSER: taxiflow_reader
+      POSTGRES_PASSWORD_FILE: /report/password
+    depends_on:
+      reporting:
+        condition: service_completed_successfully
+    volumes:
+      - reports:/report:ro
+      - ./scripts/metrics.py:/app/metrics.py:ro
+    healthcheck:
+      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://localhost:9108/metrics',timeout=5)"]
+      interval: 15s
+      timeout: 8s
+      retries: 8
+
+  prometheus:
+    profiles: [tools]
+    image: prom/prometheus:v3.5.0
+    ports: ["127.0.0.1:19090:9090"]
+    volumes:
+      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    depends_on:
+      metrics:
+        condition: service_started
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:9090/-/ready"]
+      interval: 10s
+      timeout: 5s
+      retries: 8
+
+  grafana:
+    profiles: [tools]
+    image: grafana/grafana:12.3.3
+    ports: ["127.0.0.1:13000:3000"]
+    entrypoint: ["/bin/sh", "-ec"]
+    command: ['export REPORT_PASSWORD="$$(cat /report/password)" && exec /run.sh']
+    environment:
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_AUTH_DISABLE_LOGIN_FORM: "true"
+      GF_SECURITY_DISABLE_INITIAL_ADMIN_CREATION: "true"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /etc/taxiflow/trips.json
+    volumes:
+      - reports:/report:ro
+      - ./monitoring/provisioning:/etc/grafana/provisioning:ro
+      - ./monitoring/dashboards:/etc/taxiflow:ro
+    depends_on:
+      prometheus:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3000/api/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
   verify:
     <<: *application
     profiles: [test]
@@ -141,3 +233,4 @@ volumes:
   pgdata:
   kafka-data:
   replay:
+  reports:
