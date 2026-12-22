@@ -24,6 +24,9 @@ dev = [
     "pytest-cov>=6,<9",
     "ruff>=0.11,<1",
 ]
+verify = [
+    "pandas>=2.2,<4",
+]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/taxiflow"]
