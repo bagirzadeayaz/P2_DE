@@ -48,7 +48,3 @@ select = ["E", "F", "I", "B", "UP", "SIM"]
 python_version = "3.12"
 strict = true
 files = ["src", "tests"]
-
-[[tool.mypy.overrides]]
-module = ["confluent_kafka", "confluent_kafka.*"]
-ignore_missing_imports = true
