@@ -2,8 +2,33 @@
 
 TaxiFlow will replay NYC yellow taxi trips through Kafka and calculate trip
 counts and average fares per drop-off zone in PostgreSQL. The current package
-provides timing settings, local infrastructure, and a broker-to-database smoke
-test. Real trip replay and aggregation are still in development.
+includes a reproducible taxi sample, timing settings, local infrastructure,
+and a broker-to-database smoke test. Streaming aggregation is still in development.
+
+## Replay data
+
+The bundled `data/sample/trips.jsonl.gz` contains 10,062 drop-offs from
+18:00 up to 19:00 New York time on January 15, 2025. The source is the
+[NYC TLC yellow taxi archive and zone lookup](https://www.nyc.gov/site/tlc/about/tlc-trip-record-data.page).
+The sample includes 80 zones with multiple drop-offs in at least one minute.
+
+Each JSON line contains a stable `event_id` based on the source month and
+zero-based Parquet row, UTC `event_time`, drop-off `zone_id` and `zone_name`,
+and integer `fare_cents` rounded half up from the metered fare. Rows sort by
+time and then ID. The preparation report in `data/sample/quality.json`
+accounts for all January rows, including 68 unknown zones and 499 missing,
+negative, or non-finite fares excluded from the chosen hour.
+
+To rebuild, run `uv run --locked --group data python scripts/prepare_data.py`.
+The script downloads missing inputs, checks their SHA-256 digests and caches
+them in `data/raw`. Its output includes the uncompressed sample digest for
+comparison across platforms. For a Docker-only rebuild run these from the
+project root in Bash or PowerShell.
+
+```sh
+docker build --target development -t p2de-dev .
+docker run --rm -v "${PWD}/data:/app/data" p2de-dev .venv/bin/python scripts/prepare_data.py
+```
 
 ## Start the services
 
@@ -42,6 +67,13 @@ process environment. The defaults in `.env.example` use 60-second windows and
 30 seconds of allowed lateness. Keep local credentials in ignored files.
 
 ## Contributing
+
+Enable the repository hook with `git config --local core.hooksPath .githooks`
+when Docker is available. It blocks direct pushes to main and runs Linux
+formatting, lint, type and unit checks on the exact committed tree being
+pushed. Run `docker build --target checks .` to check local edits first.
+The hook applies only to this clone. Verify all GitHub jobs on the latest
+revision before merging, including the separate integration test.
 
 Start each change on a feature branch from an up-to-date `main`. For example,
 use `git switch -c feature/replay-reader` and a conventional commit such as

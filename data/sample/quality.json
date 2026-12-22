@@ -1,0 +1,12 @@
+{
+  "busy_zones": 80,
+  "counts": {
+    "invalid_fare": 499,
+    "missing_time": 0,
+    "outside_interval": 3464597,
+    "retained": 10062,
+    "unknown_zone": 68
+  },
+  "source_rows": 3475226,
+  "uncompressed_sha256": "4702fd0634bfa5fdb4c205bef390c5a6bc1ed80dbfa1badf7272d9c5a32a2b10"
+}
