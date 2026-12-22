@@ -27,7 +27,10 @@ for line in Path("data/replay/events.jsonl").read_text().splitlines():
     now = int(datetime.fromisoformat(trip["event_time"]).timestamp())
     latest = high.get(key, now)
     if now < latest:
-        totals["expired" if latest >= now // 60 * 60 + 90 else "within"] += 1
+        end = now // 60 * 60 + 60
+        if latest >= end:
+            totals["past_end"] += 1
+        totals["expired" if latest >= end + 30 else "within"] += 1
     high[key] = max(now, latest)
 
 client = Consumer(
@@ -60,6 +63,11 @@ finally:
 
 if seen != expected:
     raise RuntimeError("Payload or ordering mismatch")
-if totals["within"] < count * 0.05 or totals["expired"] < 1 or totals["malformed"] < count * 0.01:
+if (
+    totals["past_end"] < count * 0.05
+    or totals["within"] < count * 0.05
+    or totals["expired"] < 1
+    or totals["malformed"] < count * 0.01
+):
     raise RuntimeError(f"Fault rates too low: {totals}")
 print(f"Verified {count} messages across {len(seen)} zones. Faults: {dict(totals)}")
