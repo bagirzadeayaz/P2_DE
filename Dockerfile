@@ -6,6 +6,18 @@ COPY pyproject.toml uv.lock README.md ./
 COPY src/ src/
 RUN uv sync --locked --no-dev --no-editable --no-cache
 
+FROM build AS development
+RUN uv sync --locked --no-editable --group data
+COPY scripts/ scripts/
+COPY tests/ tests/
+COPY .env.example .
+
+FROM development AS checks
+RUN .venv/bin/ruff format --check src tests scripts \
+    && .venv/bin/ruff check src tests scripts \
+    && .venv/bin/mypy \
+    && .venv/bin/pytest --cov --cov-report=term-missing tests/unit
+
 FROM python:3.12-slim-bookworm
 WORKDIR /app
 ENV PATH="/app/.venv/bin:${PATH}" PYTHONUNBUFFERED=1

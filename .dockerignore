@@ -6,5 +6,10 @@
 !src/**
 !sql/
 !sql/**
+!scripts/
+!scripts/**
+!tests/
+!tests/**
+!.env.example
 **/__pycache__/
 **/*.pyc
