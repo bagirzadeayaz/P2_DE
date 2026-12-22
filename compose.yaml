@@ -2,6 +2,8 @@ x-application: &application
   build: .
   image: ${COMPOSE_PROJECT_NAME}-app:local
   environment: &app-env
+    WINDOW_SECONDS: ${WINDOW_SECONDS:-60}
+    ALLOWED_LATENESS_SECONDS: ${ALLOWED_LATENESS_SECONDS:-30}
     KAFKA_BOOTSTRAP_SERVERS: kafka:9092
     PGHOST: postgres
     PGUSER: taxiflow
@@ -80,6 +82,21 @@ services:
         condition: service_healthy
       kafka:
         condition: service_healthy
+
+  consumer:
+    <<: *application
+    depends_on:
+      bootstrap:
+        condition: service_completed_successfully
+    command: ["python", "-m", "taxiflow.adapters.consumer"]
+    environment:
+      <<: *app-env
+      BATCH_SIZE: ${BATCH_SIZE:-500}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import os,time,sys; sys.exit(time.time()-os.path.getmtime('/tmp/consumer-ready') > 60)"]
+      interval: 5s
+      timeout: 3s
+      retries: 15
 
   producer:
     <<: *application
